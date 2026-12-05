@@ -1,0 +1,524 @@
+"use client";
+import { useEffect, useState, useRef, useCallback } from "react";
+import { Coaching } from "./scores";
+import { Result } from "./result";
+import { io } from "socket.io-client";
+import Link from "next/link";
+import { Board } from "./board";
+import { Chat } from "./chat";
+import { playGameSound } from "./game-sounds";
+import { api, message } from "./client";
+type Move = {
+  uci: string;
+  san: string;
+  fen: string;
+  scenario: string | null;
+  side: string;
+};
+type Game = {
+  coaching?: boolean;
+  rematchId?: string;
+  id: string;
+  side: "w" | "b";
+  white: string;
+  black: string;
+  mode: string;
+  status: string;
+  version: number;
+  moves: Move[];
+  result: string;
+  reason: string;
+  offer: string | null;
+  remaining: { w: number; b: number };
+  since: number;
+  preset: string;
+  serverTime: number;
+  engineError: boolean;
+};
+function Clock({
+  time,
+  running,
+  since,
+  offset,
+  onLowTime,
+}: {
+  time: number;
+  running: boolean;
+  since: number;
+  offset: number;
+  onLowTime?: () => void;
+}) {
+  const [now, tick] = useState(Date.now());
+  const warned=useRef(false);
+  useEffect(() => {
+    if (!running) return;
+    tick(Date.now());
+    const id = setInterval(() => tick(Date.now()), 200);
+    return () => clearInterval(id);
+  }, [running]);
+  const sec = Math.ceil(
+    Math.max(0, time - (running ? Math.max(0, now + offset - since) : 0)) /
+      1000,
+  );
+  useEffect(()=>{
+    if(sec>10)warned.current=false;
+    if(running&&sec>0&&sec<=10&&!warned.current){warned.current=true;onLowTime?.()}
+  },[sec,running,onLowTime]);
+  return (
+    <span className="clock">
+      {Math.floor(sec / 60)}:{String(sec % 60).padStart(2, "0")}
+    </span>
+  );
+}
+export function GameView({
+  id,
+  review = false,
+}: {
+  id: string;
+  review?: boolean;
+}) {
+  const [g, set] = useState<Game | null>(null),
+    [error, err] = useState(""),
+    [connected, connect] = useState(false),
+    [busy, lock] = useState(false),
+    [reversed, flip] = useState(false),
+    [ply, step] = useState<number | null>(review ? 0 : null),
+    [caption, line] = useState(""),
+    [invite, code] = useState(""),
+    [offset, sync] = useState(0),
+    [captions, show] = useState(true),
+    [sound, audio] = useState(true),
+    [voice, setVoice] = useState(false),
+    [boardTheme, setBoardTheme] = useState("walnut"),
+    [pieceSet, setPieceSet] = useState("reference"),
+    [volume, gain] = useState(0.5);
+  const recording = useRef<HTMLAudioElement | null>(null),
+    interacted = useRef(false),
+    lastSpoken = useRef(0);
+  useEffect(() => {
+    const stop = () => {
+      if (document.hidden) recording.current?.pause();
+    };
+    document.addEventListener("visibilitychange", stop);
+    return () => {
+      recording.current?.pause();
+      document.removeEventListener("visibilitychange", stop);
+    };
+  }, []);
+  const context = useRef<AudioContext | null>(null),
+    previousPly = useRef<number | null>(null),
+    previousStatus = useRef<string | null>(null);
+  useEffect(() => {
+    if (!g) return;
+    const n = g.moves.length;
+    const ctx = context.current;
+    if (
+      sound &&
+      ctx?.state === "running" &&
+      !document.hidden &&
+      previousPly.current !== null &&
+      (n > previousPly.current || (previousStatus.current === "active" && g.status === "finished"))
+    ) {
+      const san=g.moves.at(-1)?.san || "";
+      const event=g.status==="finished"?"end":san.includes("+")?"check":san.includes("=")?"promotion":san.startsWith("O-O")?"castle":san.includes("x")?"capture":"move";
+      playGameSound(ctx,event,volume);
+    }
+    previousPly.current = n;
+    previousStatus.current = g.status;
+  }, [g, sound, volume]);
+  useEffect(
+    () => () => {
+      context.current?.close();
+    },
+    [],
+  );
+  const socketRef = useRef<ReturnType<typeof io> | null>(null);
+  const boardSettingsRef = useRef<HTMLDetailsElement>(null);
+  const seen = useRef("");
+  const refresh = useCallback(async () => {
+    const data = await api<Game>("games/" + id);
+    set((old) => (old && old.version > data.version ? old : data));
+    sync(data.serverTime - Date.now());
+  }, [id]);
+  useEffect(() => {
+    code(sessionStorage.getItem("invite:" + id) || "");
+    const savedBoard = localStorage.getItem("chess:board-theme");
+    const savedPieces = localStorage.getItem("chess:piece-set-v2");
+    if (savedBoard && ["forest","walnut","ocean","slate","sand"].includes(savedBoard)) setBoardTheme(savedBoard);
+    if (savedPieces && ["reference","classic","flat","glyph"].includes(savedPieces)) setPieceSet(savedPieces);
+    api("auth/me")
+      .then((p) => {
+        show(p.preferences.captions !== false);
+        audio(p.preferences.sound !== false);
+        setVoice(!!p.preferences.voice);
+        gain(p.preferences.volume ?? 0.5);
+      })
+      .catch(() => {});
+    const localHost =
+      ["localhost", "127.0.0.1"].includes(location.hostname) &&
+      location.protocol === "http:";
+    const socket = io(
+      localHost
+        ? location.protocol +
+            "//" +
+            location.hostname +
+            ":" +
+            (process.env.NEXT_PUBLIC_API_PORT || "4100")
+        : location.origin,
+      { transports: ["websocket"], withCredentials: true },
+    );
+    socketRef.current = socket;
+    socket.on("connect", () => {
+      connect(true);
+      refresh().catch((e) => err(message(e)));
+    });
+    socket.on("disconnect", () => connect(false));
+    socket.on("game:changed", (e: { id: string }) => {
+      if (e.id === id) refresh().catch((e) => err(message(e)));
+    });
+    refresh().catch((e) => err(message(e)));
+    const t = setInterval(() => {
+      if (!socket.connected) refresh().catch((e) => err(message(e)));
+    }, 2200);
+    return () => {
+      clearInterval(t);
+      socket.disconnect();
+    };
+  }, [id, refresh]);
+  useEffect(() => {
+    if (!g || g.status === "waiting" || (!captions && !voice)) return;
+    const key = id + ":" + g.version;
+    if (seen.current === key) return;
+    const m = g.moves.at(-1);
+    let scenario = m?.scenario;
+    if (g.status === "finished")
+      scenario =
+        g.result === "1/2-1/2"
+          ? "game_draw"
+          : (g.side === "w") === (g.result === "1-0")
+            ? "player_win"
+            : "player_loss";
+    else if (!m) scenario = "game_start";
+    else if (m.side !== g.side)
+      scenario =
+        scenario === "bot_verified_queen_threat"
+          ? scenario
+          : scenario === "player_check"
+            ? "player_in_check"
+            : scenario === "player_capture" && g.mode === "bot"
+              ? "bot_capture"
+              : null;
+    if (!scenario) {
+      line("");
+      return;
+    }
+    let active = true;
+    api("commentary/" + scenario)
+      .then((r) => {
+        if (active) {
+          seen.current = key;
+          if (g.status !== "finished" && Date.now() - lastSpoken.current < 3000)
+            return;
+          lastSpoken.current = Date.now();
+          line(r.text);
+          recording.current?.pause();
+          if (voice && r.audio && interacted.current && !document.hidden) {
+            const a = new Audio(r.audio);
+            recording.current = a;
+            a.volume = volume;
+            a.play().catch(() => {});
+          }
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [g, id, captions, voice, volume]);
+  async function act(action: string, uci?: string) {
+    if (!g || busy) return;
+    lock(true);
+    err("");
+    try {
+      const command = {
+        action,
+        uci,
+        command: crypto.randomUUID(),
+        version: g.version,
+      };
+      if (socketRef.current?.connected) {
+        let ack;
+        try {
+          ack = await socketRef.current
+            .timeout(3000)
+            .emitWithAck("game:command", { id, ...command });
+        } catch {
+          if (action !== "move")
+            throw Error("Connection interrupted. Check the current position.");
+          await api("games/" + id + "/command", command);
+        }
+        if (ack?.error) throw Error(ack.error);
+      } else await api("games/" + id + "/command", command);
+      await refresh();
+    } catch (e) {
+      err(message(e));
+      if(sound && context.current && !document.hidden) playGameSound(context.current,"invalid",volume);
+      await refresh().catch(() => {});
+    } finally {
+      lock(false);
+    }
+  }
+  if (!g)
+    return (
+      <main>
+        <h1>Game table</h1>
+        <p role="status">{error || "Opening the board…"}</p>
+        <Link href="/history">Game history →</Link>
+      </main>
+    );
+  const turn = g.moves.length % 2 ? "b" : "w",
+    flipped = (g.side === "b") !== reversed,
+    history = ply !== null,
+    at = ply ?? g.moves.length,
+    move = g.moves[at - 1],
+    fen = move?.fen;
+  const strip = (side: "w" | "b") => (
+    <div className="strip">
+      <span>
+        {side === "w" ? g.white : g.black} {g.side === side ? "· You" : ""}
+      </span>
+      {g.preset !== "untimed" && (
+        <Clock
+          time={g.remaining[side]}
+          since={g.since}
+          offset={offset}
+          running={g.status === "active" && turn === side}
+          onLowTime={side===g.side ? ()=>{if(sound&&context.current&&!document.hidden)playGameSound(context.current,"lowTime",volume)}:undefined}
+        />
+      )}
+    </div>
+  );
+  const status =
+    g.status === "finished"
+      ? g.reason + " · " + g.result
+      : g.status === "waiting"
+        ? "Waiting for a friend"
+        : g.status === "cancelled"
+          ? "Room cancelled"
+          : turn === g.side
+            ? "Your move"
+            : g.mode === "bot" ? "Bot soch raha hai…" : "Opponent’s move";
+  return (
+    <main className="game-page">
+      <div className="game">
+        <section
+          onPointerDown={() => {
+            interacted.current = true;
+            if (sound && !context.current) context.current = new AudioContext();
+            context.current?.resume();
+          }}
+          onKeyDown={() => {
+            interacted.current = true;
+            if (sound && !context.current) context.current = new AudioContext();
+            context.current?.resume();
+          }}
+        >
+          {strip(flipped ? "w" : "b")}
+          <Board
+            key={id + ":" + at}
+            fen={fen}
+            flipped={flipped}
+            last={move?.uci}
+            theme={boardTheme}
+            pieces={pieceSet}
+            disabled={
+              busy || history || g.status !== "active" || turn !== g.side
+            }
+            onMove={(uci) => act("move", uci)}
+          />
+          {strip(flipped ? "b" : "w")}
+        </section>
+        <aside className="game-sidebar">
+          <div className="game-toolbar">
+            <Link href="/play" aria-label="Back to play">← <span>Play</span></Link>
+            <details className="board-customize" ref={boardSettingsRef} onKeyDown={(event)=>{if(event.key==="Escape"&&boardSettingsRef.current?.open){boardSettingsRef.current.open=false;boardSettingsRef.current.querySelector("summary")?.focus();event.stopPropagation()}}}>
+              <summary>🎨 Board</summary>
+              <div className="customize-panel">
+                <div className="customize-heading"><strong>Apna board set kar</strong><button type="button" aria-label="Close board settings" onClick={()=>{if(boardSettingsRef.current)boardSettingsRef.current.open=false}}>✕</button></div>
+                <p>Board aur goti, dono apni pasand ke.</p>
+                <fieldset><legend>Board colour</legend>
+                  <div className="theme-options">
+                    {[["forest","Jungle"],["walnut","Walnut"],["ocean","Ocean"],["slate","Slate"],["sand","Sand"]].map(([value,label])=>
+                      <button type="button" className={`theme-choice theme-preview-${value}`} key={value} aria-label={label+" board"} aria-pressed={boardTheme===value} onClick={()=>{setBoardTheme(value);localStorage.setItem("chess:board-theme",value)}}><span aria-hidden="true"/>{label}</button>)}
+                  </div>
+                </fieldset>
+                <fieldset><legend>Pieces</legend>
+                  <div className="piece-options">
+                    {[["reference","Reference"],["classic","Classic"],["flat","Flat"],["glyph","Traditional"]].map(([value,label])=>
+                      <button type="button" key={value} aria-label={label+" pieces"} aria-pressed={pieceSet===value} onClick={()=>{setPieceSet(value);localStorage.setItem("chess:piece-set-v2",value)}}><span aria-hidden="true">♞</span>{label}</button>)}
+                  </div>
+                </fieldset>
+              </div>
+            </details>
+          </div>
+          <div className="panel">
+            <p className="meta">
+              {connected ? "LIVE CONNECTION" : "SYNCING VIA HTTP"}
+            </p>
+            <h2 aria-live="polite">
+              {history ? "Review · ply " + at : status}
+            </h2>
+            <button className="voice-toggle" aria-pressed={sound} onClick={async()=>{
+              try {
+                if(!context.current) context.current=new AudioContext();
+                await context.current.resume();
+                await api("preferences",{sound:!sound},"PUT");
+                audio(!sound);
+                if(!sound)playGameSound(context.current,"move",volume);
+              } catch(e){err(message(e))}
+            }}>{sound?"🔉 Move sounds on":"🔇 Move sounds off"}</button>
+            <button className="voice-toggle" aria-pressed={voice} onClick={async()=>{
+              interacted.current=true;
+              try {await api("preferences",{voice:!voice},"PUT");setVoice(!voice);if(voice)recording.current?.pause();}
+              catch(e){err(message(e))}
+            }}>{voice ? "🔊 Voice on" : "🔇 Voice off"}</button>
+            {caption && captions && <p aria-live="polite">{caption}</p>}
+            {g.status === "waiting" && invite && (
+              <>
+                <p>Send your friend this invite code.</p>
+                <code style={{ overflowWrap: "anywhere" }}>{invite}</code>
+                <button
+                  onClick={() =>
+                    navigator.clipboard
+                      .writeText(location.origin + "/room/" + invite)
+                      .then(() => err("Invite copied."))
+                      .catch(() => err("Copy the code above."))
+                  }
+                >
+                  Copy invite link
+                </button>
+              </>
+            )}
+            {error && (
+              <p role="status" className="err">
+                {error}
+              </p>
+            )}
+          </div>
+          {g.coaching &&
+            g.mode === "bot" &&
+            g.status === "active" &&
+            turn === g.side && (
+              <Coaching key={g.version} id={id} version={g.version} />
+            )}
+          <details className="panel moves-panel">
+            <summary>Moves · {g.moves.length}</summary>
+            <p className="moves">
+              {g.moves
+                .map((m, i) => (i % 2 ? "" : i / 2 + 1 + ". ") + m.san)
+                .join(" ") || "White opens the game."}
+            </p>
+            {g.status === "finished" && (
+              <div className="controls">
+                <button onClick={() => step(Math.max(0, at - 1))}>
+                  ← Previous
+                </button>
+                <button onClick={() => step(Math.min(g.moves.length, at + 1))}>
+                  Next →
+                </button>
+                <a className="ghost" href={"/api/v1/games/" + id + "/pgn"}>
+                  Download PGN
+                </a>
+              </div>
+            )}
+          </details>
+          {g.mode !== "bot" && <Chat id={id} socket={socketRef.current}/>}
+          <div className="controls">
+            <details className="game-more"><summary>More options</summary>
+            <Link className="ghost" href="/settings">Settings</Link>
+            <button onClick={() => flip(!reversed)}>Flip board</button>
+            <button
+              onClick={() => {
+                api("preferences", { captions: !captions }, "PUT")
+                  .then(() => show(!captions))
+                  .catch((e) => err(message(e)));
+              }}
+            >
+              {captions ? "Hide" : "Show"} captions
+            </button>
+            {g.status === "active" && (
+              <>
+                {g.mode !== "bot" && (
+                  <button
+                    disabled={busy}
+                    onClick={() =>
+                      act(g.offer && g.offer !== g.side ? "accept" : "offer")
+                    }
+                  >
+                    {g.offer && g.offer !== g.side
+                      ? "Accept draw"
+                      : "Offer draw"}
+                  </button>
+                )}
+                <button disabled={busy} onClick={() => act("claim")}>
+                  Claim draw
+                </button>
+                <button
+                  disabled={busy}
+                  onClick={() => {
+                    if (confirm("Resign this game?")) act("resign");
+                  }}
+                >
+                  Resign
+                </button>
+                {g.engineError && (
+                  <button onClick={() => act("retry")}>Retry engine</button>
+                )}
+              </>
+            )}
+            {g.status === "waiting" && (
+              <button onClick={() => act("cancel")}>Cancel room</button>
+            )}
+            {g.status === "finished" && (
+              <Link className="btn" href="/play">
+                Play again ↗
+              </Link>
+            )}
+            </details>
+          </div>
+          {g.mode !== "bot" && (
+            <details className="panel">
+              <summary>Report or block</summary>
+              <button
+                onClick={() =>
+                  api("games/" + id + "/report", { reason: "conduct" })
+                    .then(() => err("Report submitted."))
+                    .catch((e) => err(message(e)))
+                }
+              >
+                Report conduct
+              </button>
+              <button
+                onClick={() => {
+                  if (confirm("Block future matches with this opponent?"))
+                    api("games/" + id + "/block", {})
+                      .then(() => err("Opponent blocked."))
+                      .catch((e) => err(message(e)));
+                }}
+              >
+                Block opponent
+              </button>
+            </details>
+          )}
+          {g.status === "finished" && (
+            <Result
+              id={id}
+              reviewPly={at > 0 ? at - 1 : null}
+              rematchId={g.rematchId}
+            />
+          )}
+        </aside>
+      </div>
+    </main>
+  );
+}

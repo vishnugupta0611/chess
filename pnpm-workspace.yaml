@@ -1,0 +1,7 @@
+packages:
+  - apps/*
+allowBuilds:
+  esbuild: true
+  sharp: false
+overrides:
+  ws@8: '>=8.23.0 <9'

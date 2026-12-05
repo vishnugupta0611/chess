@@ -1,0 +1,34 @@
+import {chromium} from "playwright-core";
+import assert from "node:assert/strict";
+const browser=await chromium.launch({executablePath:process.env.CHROME_PATH||"C:/Program Files/Google/Chrome/Application/chrome.exe",headless:true});
+try{
+ const a=await browser.newContext(),b=await browser.newContext();
+ const one=await a.newPage(),two=await b.newPage();
+ const errors=[];one.on("pageerror",e=>errors.push(e.message));two.on("pageerror",e=>errors.push(e.message));
+ await one.goto("http://127.0.0.1:3100/play/friend");
+ await one.getByRole("button",{name:"Create private room"}).click();
+ await one.waitForURL("**/game/*");
+ const code=await one.locator("code").innerText();
+ await two.goto("http://127.0.0.1:3100/room/"+code);
+ await two.getByRole("button",{name:"Join friend"}).click();await two.waitForURL("**/game/*");
+ await one.getByText("LIVE CONNECTION",{exact:true}).waitFor();
+ await two.getByText("LIVE CONNECTION",{exact:true}).waitFor();
+ await one.getByText("Match chat").click();await two.getByText("Match chat").click();
+ await one.getByLabel("Message",{exact:true}).fill("Hello dost!");
+ await one.getByRole("button",{name:"Send",exact:true}).click();
+ await two.getByText("Hello dost!",{exact:true}).waitFor({timeout:10000});
+ await two.getByLabel("Message",{exact:true}).fill("<b>safe text</b>");
+ await two.getByRole("button",{name:"Send",exact:true}).click();
+ await one.getByText("<b>safe text</b>",{exact:true}).waitFor({timeout:10000});
+ assert.equal(await one.locator(".chat-message b").count(),0);
+ await two.reload();await two.getByText("Match chat").click();
+ await two.getByText("Hello dost!",{exact:true}).waitFor();
+ await one.goto("http://127.0.0.1:3100/puzzles");
+ await one.getByRole("button",{name:"g6 white queen"}).click();
+ await one.getByRole("button",{name:/^g7 empty/}).click();
+ await one.getByText("Checkmate! Sahi pakde.").waitFor();
+ await one.getByRole("button",{name:"Agla puzzle"}).click();
+ await one.getByText("Puzzle 2 / 5").waitFor();
+ assert.deepEqual(errors,[]);
+ console.log("PASS realtime chat, escaped text, refresh persistence, and puzzle solution");
+}finally{await browser.close()}

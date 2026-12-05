@@ -1,0 +1,6 @@
+Chess piece artwork by Colin M. L. Burnett (Cburnett), from Wikimedia Commons,
+as distributed in python-chess. The individual SVGs are wrapped in an SVG
+viewBox for use here. Licensed under Creative Commons Attribution-ShareAlike 3.0:
+https://creativecommons.org/licenses/by-sa/3.0/
+Original collection: https://commons.wikimedia.org/wiki/Category:SVG_chess_pieces
+Source: https://github.com/niklasf/python-chess/blob/master/chess/svg.py

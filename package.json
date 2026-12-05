@@ -1,0 +1,19 @@
+{
+  "name": "bakchodchess",
+  "private": true,
+  "packageManager": "pnpm@12.4.1",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "pnpm --parallel --filter @bakchodchess/web --filter @bakchodchess/api dev",
+    "build": "pnpm -r build",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm --filter @bakchodchess/api test",
+    "smoke": "node scripts/smoke.mjs"
+  },
+  "devDependencies": {
+    "prettier": "^3.6.0",
+    "playwright-core": "^1.56.0"
+  }
+}

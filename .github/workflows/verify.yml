@@ -1,0 +1,20 @@
+name: Verify BakchodChess
+on: [push, pull_request]
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm install --global pnpm@12.4.1
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm smoke
+      - run: node scripts/browser-smoke.mjs
+        env:
+          CHROME_PATH: /usr/bin/google-chrome
+
