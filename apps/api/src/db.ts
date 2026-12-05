@@ -55,6 +55,7 @@ export async function migrate() {
       "CREATE INDEX IF NOT EXISTS games_black ON games (black,updated DESC)",
       "CREATE TABLE IF NOT EXISTS rooms (code text PRIMARY KEY, game uuid REFERENCES games, expires timestamptz NOT NULL)",
       "CREATE TABLE IF NOT EXISTS queue (player uuid PRIMARY KEY REFERENCES players, preset text NOT NULL, rated boolean NOT NULL, since timestamptz DEFAULT now())",
+      "ALTER TABLE queue ADD COLUMN IF NOT EXISTS last_seen timestamptz NOT NULL DEFAULT now()",
       "CREATE TABLE IF NOT EXISTS shares (token text PRIMARY KEY, game uuid REFERENCES games, owner uuid REFERENCES players)",
       "CREATE TABLE IF NOT EXISTS blocks (owner uuid REFERENCES players, other uuid REFERENCES players, PRIMARY KEY(owner,other))",
       "CREATE TABLE IF NOT EXISTS reports (id uuid PRIMARY KEY, owner uuid REFERENCES players, game uuid REFERENCES games, reason text NOT NULL, created timestamptz DEFAULT now())",
@@ -62,7 +63,6 @@ export async function migrate() {
       "CREATE INDEX IF NOT EXISTS game_messages_game_created ON game_messages(game,created DESC)",
     ])
       await q(statement);
-    await q("DELETE FROM queue");
     await q("DELETE FROM sessions WHERE expires <= now()");
   });
 }

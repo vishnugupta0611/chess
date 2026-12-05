@@ -1,6 +1,6 @@
 import { Chess, type Square } from "chess.js";
 import { Piece } from "./piece";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 const names: Record<string, string> = {
   p: "pawn",
   n: "knight",
@@ -32,6 +32,7 @@ export function Board({
     [selected, select] = useState<Square | null>(null),
     [promotion, promote] = useState(""),
     [focus, setFocus] = useState(0);
+  useEffect(() => { select(null); promote(""); }, [fen]);
   let squares = chess
     .board()
     .flatMap((row, r) =>

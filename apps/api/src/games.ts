@@ -324,7 +324,7 @@ export function gameRoutes(app: Express, io: Server) {
       fail(400, "Rated games require an account and a clock.");
     const id = await transaction(async (q) => {
       await q("LOCK TABLE queue IN EXCLUSIVE MODE");
-      await q("DELETE FROM queue WHERE since < now()-interval '10 minutes'");
+      await q("DELETE FROM queue WHERE last_seen < now()-interval '60 seconds'");
       const [prior] = await q(
         "SELECT id FROM games WHERE (white=$1 OR black=$1) AND data->>'mode'='random' AND data->>'status'='active' ORDER BY updated DESC LIMIT 1",
         [p.id],
@@ -336,7 +336,7 @@ export function gameRoutes(app: Express, io: Server) {
       );
       if (!other) {
         await q(
-          "INSERT INTO queue(player,preset,rated) VALUES ($1,$2,$3) ON CONFLICT(player) DO UPDATE SET preset=excluded.preset,rated=excluded.rated",
+          "INSERT INTO queue(player,preset,rated) VALUES ($1,$2,$3) ON CONFLICT(player) DO UPDATE SET preset=excluded.preset,rated=excluded.rated,since=CASE WHEN queue.preset=excluded.preset AND queue.rated=excluded.rated THEN queue.since ELSE now() END,last_seen=now()",
           [p.id, o.preset, o.rated],
         );
         return null;
@@ -356,10 +356,26 @@ export function gameRoutes(app: Express, io: Server) {
     if (id) activity(await game(query, id));
     res.json({ id });
   });
+  app.get(base + "/queue", async (req, res) => {
+    const p = await actor(req.headers.cookie);
+    const result = await transaction(async q => {
+      await q("LOCK TABLE queue IN EXCLUSIVE MODE");
+      const [active] = await q("SELECT id FROM games WHERE (white=$1 OR black=$1) AND data->>'mode'='random' AND data->>'status'='active' ORDER BY updated DESC LIMIT 1", [p.id]);
+      if (active) return { id: active.id, waiting: false };
+      const [queued] = await q("UPDATE queue SET last_seen=now() WHERE player=$1 AND last_seen >= now()-interval '60 seconds' RETURNING preset,rated", [p.id]);
+      return queued ? { id: null, waiting: true, preset: queued.preset, rated: queued.rated } : { id: null, waiting: false };
+    });
+    res.json(result);
+  });
   app.delete(base + "/queue", async (req, res) => {
     const p = await actor(req.headers.cookie);
-    await query("DELETE FROM queue WHERE player=$1", [p.id]);
-    res.json({ ok: true });
+    const id = await transaction(async q => {
+      await q("LOCK TABLE queue IN EXCLUSIVE MODE");
+      await q("DELETE FROM queue WHERE player=$1", [p.id]);
+      const [active] = await q("SELECT id FROM games WHERE (white=$1 OR black=$1) AND data->>'mode'='random' AND data->>'status'='active' ORDER BY updated DESC LIMIT 1", [p.id]);
+      return active?.id || null;
+    });
+    res.json({ ok: true, id });
   });
   app.get(base + "/games", async (req, res) => {
     const p = await actor(req.headers.cookie);
@@ -383,10 +399,10 @@ export function gameRoutes(app: Express, io: Server) {
       id: g.id,
       side,
       serverTime: Date.now(),
-      white: players.find((p) => p.id === g.white)?.name || "Stockfish",
+      white: players.find((p) => p.id === g.white)?.name || (g.data.mode === "bot" ? "Computer" : "Waiting for player"),
       black:
         players.find((p) => p.id === g.black)?.name ||
-        (g.data.mode === "bot" ? "Stockfish" : "Waiting for friend"),
+        (g.data.mode === "bot" ? "Computer" : "Waiting for player"),
     });
   });
   app.get(base + "/games/:id/pgn", async (req, res) => {

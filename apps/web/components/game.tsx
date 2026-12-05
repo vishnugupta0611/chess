@@ -8,6 +8,7 @@ import { Board } from "./board";
 import { Chat } from "./chat";
 import { playGameSound } from "./game-sounds";
 import { api, message } from "./client";
+import { botCharacters } from "./bot-characters";
 type Move = {
   uci: string;
   san: string;
@@ -17,6 +18,7 @@ type Move = {
 };
 type Game = {
   coaching?: boolean;
+  difficulty: number;
   rematchId?: string;
   id: string;
   side: "w" | "b";
@@ -112,6 +114,9 @@ export function GameView({
     if (!g) return;
     const n = g.moves.length;
     const ctx = context.current;
+    if (previousPly.current !== null && n > previousPly.current && !document.hidden && interacted.current && g.moves.slice(previousPly.current).some(move => move.san.includes("x"))) {
+      if (typeof navigator.vibrate === "function") navigator.vibrate(35);
+    }
     if (
       sound &&
       ctx?.state === "running" &&
@@ -154,19 +159,7 @@ export function GameView({
         gain(p.preferences.volume ?? 0.5);
       })
       .catch(() => {});
-    const localHost =
-      ["localhost", "127.0.0.1"].includes(location.hostname) &&
-      location.protocol === "http:";
-    const socket = io(
-      localHost
-        ? location.protocol +
-            "//" +
-            location.hostname +
-            ":" +
-            (process.env.NEXT_PUBLIC_API_PORT || "4100")
-        : location.origin,
-      { transports: ["websocket"], withCredentials: true },
-    );
+    const socket = io(location.origin, { transports: ["websocket"], withCredentials: true });
     socketRef.current = socket;
     socket.on("connect", () => {
       connect(true);
@@ -285,7 +278,7 @@ export function GameView({
   const strip = (side: "w" | "b") => (
     <div className="strip">
       <span>
-        {side === "w" ? g.white : g.black} {g.side === side ? "· You" : ""}
+        {g.mode === "bot" && g.side !== side ? <><span className="game-bot-avatar" aria-hidden="true">{botCharacters[g.difficulty]?.icon || "♞"}</span> {botCharacters[g.difficulty]?.name || "Computer"}</> : side === "w" ? g.white : g.black} {g.side === side ? "· You" : ""}
       </span>
       {g.preset !== "untimed" && (
         <Clock
@@ -310,6 +303,20 @@ export function GameView({
             : g.mode === "bot" ? "Bot soch raha hai…" : "Opponent’s move";
   return (
     <main className="game-page">
+      <div className="game-topbar">
+        <Link href="/play" className="game-back">← Play</Link>
+        <span className="game-turn" aria-live="polite">{history ? "Review" : status}</span>
+        <div className="game-top-actions">
+          {g.mode !== "bot" && <Chat id={id} socket={socketRef.current}/>}
+          <button className="voice-toggle" aria-pressed={sound} onClick={async()=>{
+            try { if(!context.current) context.current=new AudioContext(); await context.current.resume(); await api("preferences",{sound:!sound},"PUT"); audio(!sound); if(!sound)playGameSound(context.current,"move",volume); } catch(e){err(message(e))}
+          }}>{sound ? "🔉 Sound on" : "🔇 Sound off"}</button>
+          <button className="voice-toggle" aria-pressed={voice} onClick={async()=>{
+            interacted.current=true;
+            try {await api("preferences",{voice:!voice},"PUT");setVoice(!voice);if(voice)recording.current?.pause();} catch(e){err(message(e))}
+          }}>{voice ? "🔊 Voice on" : "🔇 Voice off"}</button>
+        </div>
+      </div>
       <div className="game">
         <section
           onPointerDown={() => {
@@ -325,7 +332,7 @@ export function GameView({
         >
           {strip(flipped ? "w" : "b")}
           <Board
-            key={id + ":" + at}
+            key={id}
             fen={fen}
             flipped={flipped}
             last={move?.uci}
@@ -340,7 +347,7 @@ export function GameView({
         </section>
         <aside className="game-sidebar">
           <div className="game-toolbar">
-            <Link href="/play" aria-label="Back to play">← <span>Play</span></Link>
+            <span className="game-toolbar-label">Game settings</span>
             <details className="board-customize" ref={boardSettingsRef} onKeyDown={(event)=>{if(event.key==="Escape"&&boardSettingsRef.current?.open){boardSettingsRef.current.open=false;boardSettingsRef.current.querySelector("summary")?.focus();event.stopPropagation()}}}>
               <summary>🎨 Board</summary>
               <div className="customize-panel">
@@ -361,32 +368,16 @@ export function GameView({
               </div>
             </details>
           </div>
-          <div className="panel">
-            <p className="meta">
-              {connected ? "LIVE CONNECTION" : "SYNCING VIA HTTP"}
-            </p>
+          <div className="panel game-status-panel">
+            {!connected && <p className="meta">Reconnecting…</p>}
             <h2 aria-live="polite">
-              {history ? "Review · ply " + at : status}
+              {history ? (at === 0 ? "Review · starting position" : "Review · move " + Math.ceil(at / 2)) : status}
             </h2>
-            <button className="voice-toggle" aria-pressed={sound} onClick={async()=>{
-              try {
-                if(!context.current) context.current=new AudioContext();
-                await context.current.resume();
-                await api("preferences",{sound:!sound},"PUT");
-                audio(!sound);
-                if(!sound)playGameSound(context.current,"move",volume);
-              } catch(e){err(message(e))}
-            }}>{sound?"🔉 Move sounds on":"🔇 Move sounds off"}</button>
-            <button className="voice-toggle" aria-pressed={voice} onClick={async()=>{
-              interacted.current=true;
-              try {await api("preferences",{voice:!voice},"PUT");setVoice(!voice);if(voice)recording.current?.pause();}
-              catch(e){err(message(e))}
-            }}>{voice ? "🔊 Voice on" : "🔇 Voice off"}</button>
             {caption && captions && <p aria-live="polite">{caption}</p>}
             {g.status === "waiting" && invite && (
               <>
                 <p>Send your friend this invite code.</p>
-                <code style={{ overflowWrap: "anywhere" }}>{invite}</code>
+                <code className="invite-code">{invite}</code>
                 <button
                   onClick={() =>
                     navigator.clipboard
@@ -432,9 +423,9 @@ export function GameView({
               </div>
             )}
           </details>
-          {g.mode !== "bot" && <Chat id={id} socket={socketRef.current}/>}
           <div className="controls">
-            <details className="game-more"><summary>More options</summary>
+            <details className="panel game-more"><summary>More options</summary>
+            <div className="game-more-actions">
             <Link className="ghost" href="/settings">Settings</Link>
             <button onClick={() => flip(!reversed)}>Flip board</button>
             <button
@@ -484,32 +475,8 @@ export function GameView({
                 Play again ↗
               </Link>
             )}
-            </details>
+            </div></details>
           </div>
-          {g.mode !== "bot" && (
-            <details className="panel">
-              <summary>Report or block</summary>
-              <button
-                onClick={() =>
-                  api("games/" + id + "/report", { reason: "conduct" })
-                    .then(() => err("Report submitted."))
-                    .catch((e) => err(message(e)))
-                }
-              >
-                Report conduct
-              </button>
-              <button
-                onClick={() => {
-                  if (confirm("Block future matches with this opponent?"))
-                    api("games/" + id + "/block", {})
-                      .then(() => err("Opponent blocked."))
-                      .catch((e) => err(message(e)));
-                }}
-              >
-                Block opponent
-              </button>
-            </details>
-          )}
           {g.status === "finished" && (
             <Result
               id={id}

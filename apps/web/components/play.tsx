@@ -3,18 +3,19 @@ import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { api, guest, message } from "./client";
+import { botCharacters } from "./bot-characters";
 export function Play({ mode, invite = "" }: { mode: string; invite?: string }) {
   const router = useRouter(),
     [preset, time] = useState("5+0"),
     [difficulty, level] = useState("1"),
-    [side, color] = useState("random"),
+    [side, color] = useState(mode === "bot" ? "w" : "random"),
     [coaching, coach] = useState(false),
     [rated, rate] = useState(false),
     [code, setCode] = useState(invite),
     [waiting, queue] = useState(false),
     [busy, working] = useState(false),
     [error, err] = useState(""),
-    [tone, setTone] = useState("clean"),
+    [tone, setTone] = useState(mode === "random" ? "full" : "clean"),
     [adult, confirm] = useState(false),
     [skill, setSkill] = useState("learning");
   useEffect(() => {
@@ -22,30 +23,42 @@ export function Play({ mode, invite = "" }: { mode: string; invite?: string }) {
     api("auth/me")
       .then((p) => {
         const v = p.preferences;
-        setTone(v.tone || "clean");
+        setTone(v.tone || (mode === "random" ? "full" : "clean"));
         confirm(v.adult || false);
         setSkill(v.skill || "learning");
       })
       .catch(() => {});
-  }, []);
+  }, [mode]);
+  useEffect(() => {
+    if (mode !== "random") return;
+    let alive = true;
+    api("queue").then((state) => {
+      if (!alive) return;
+      if (state.waiting) { time(state.preset); rate(state.rated); queue(true); }
+      else if (state.id) router.push("/game/" + state.id);
+    }).catch(() => {});
+    return () => { alive = false; };
+  }, [mode, router]);
   useEffect(() => {
     if (!waiting) return;
     let alive = true;
-    const timer = setInterval(
-      () =>
-        api("games")
-          .then((rows: any[]) => {
-            const g = rows.find(
-              (r) => r.mode === "random" && r.status === "active",
-            );
-            if (alive && g) router.push("/game/" + g.id);
-          })
-          .catch((e) => alive && err(message(e))),
-      1500,
-    );
+    let timer: ReturnType<typeof setTimeout>;
+    const check = async () => {
+      try {
+        const state = await api("queue");
+        if (!alive) return;
+        if (state.id) { router.push("/game/" + state.id); return; }
+        if (!state.waiting) { queue(false); err("Search ended. Please try finding an opponent again."); return; }
+        err("");
+      } catch {
+        if (alive) err("Connection lost. Reconnecting to your search…");
+      }
+      if (alive) timer = setTimeout(check, 2000);
+    };
+    void check();
     return () => {
       alive = false;
-      clearInterval(timer);
+      clearTimeout(timer);
     };
   }, [waiting, router]);
   async function start(join = false) {
@@ -70,6 +83,13 @@ export function Play({ mode, invite = "" }: { mode: string; invite?: string }) {
       if (data.id) router.push("/game/" + data.id);
       else queue(true);
     } catch (e) {
+      if (mode === "random" && !join) {
+        try {
+          const state = await api("queue");
+          if (state.id) { router.push("/game/" + state.id); return; }
+          if (state.waiting) { queue(true); return; }
+        } catch { /* Preserve the original error if the server is unreachable. */ }
+      }
       err(message(e));
     } finally {
       working(false);
@@ -86,7 +106,7 @@ export function Play({ mode, invite = "" }: { mode: string; invite?: string }) {
               "bot",
               "♞",
               "Play the computer",
-              "Take on Stockfish at your own pace.",
+              "Play against the computer at your own pace.",
             ],
             [
               "friend",
@@ -94,7 +114,7 @@ export function Play({ mode, invite = "" }: { mode: string; invite?: string }) {
               "Invite a friend",
               "Create or join a private room.",
             ],
-            ["random", "♟", "Random online", "Queue for a live opponent."],
+            ["random", "♟", "Play online", "Find another player for a live game."],
           ].map(([slug, icon, title, body]) => (
             <Link className="card" key={slug} href={"/play/" + slug}>
               <span className="icon">{icon}</span>
@@ -106,11 +126,11 @@ export function Play({ mode, invite = "" }: { mode: string; invite?: string }) {
       </main>
     );
   return (
-    <main className="setup-page">
-      <Link className="ghost" href="/play">
-        ← All tables
+    <main className={`setup-page${mode === "bot" ? " bot-setup" : ""}`}>
+      {mode !== "bot" && <><Link className="ghost" href="/play">
+        ← Choose a game
       </Link>
-      <p className="kicker">GAME SETUP</p>
+      <p className="kicker">GAME SETUP</p></>}
       <h1>
         {mode === "bot"
           ? "Bot se bhido."
@@ -118,9 +138,15 @@ export function Play({ mode, invite = "" }: { mode: string; invite?: string }) {
             ? "Dost ko bulao."
             : "Online match."}
       </h1>
+      {mode === "bot" && <p className="bot-intro">Apna opponent chuno aur game shuru karo.</p>}
+      {mode === "random" && <p className="setup-intro">Choose your game settings and we’ll find you an opponent.</p>}
+      <div className={mode === "random" ? "setup-layout" : undefined}>
       <div className="panel fields setup-card">
-        <label>
-          Time control
+        {mode === "random" ? <fieldset className="quick-options" disabled={waiting}>
+          <legend>Game time</legend>
+          <div className="quick-grid">{[["1+0", "1 min"], ["3+2", "3 + 2"], ["5+0", "5 min"], ["10+0", "10 min"], ["15+10", "15 + 10"], ["untimed", "No clock"]].map(([value, label]) => <button type="button" key={value} aria-pressed={preset === value} onClick={() => { time(value); if (value === "untimed") rate(false); }}>{label}</button>)}</div>
+        </fieldset> : <label className={mode === "bot" ? "bot-time" : undefined}>
+          {mode === "random" ? "Time per player" : "Time control"}
           <select
             disabled={waiting}
             value={preset}
@@ -130,22 +156,14 @@ export function Play({ mode, invite = "" }: { mode: string; invite?: string }) {
               <option key={v} value={v}>{v === "untimed" ? "No clock · aaram se" : v.split("+")[0]+" min"+(v.endsWith("+0")?"": " + "+v.split("+")[1]+" sec per move")}</option>
             ))}
           </select>
-        </label>
+        </label>}
         {mode === "bot" && (
           <>
-            <label>
-              Bot strength
-              <select
-                value={difficulty}
-                onChange={(e) => level(e.target.value)}
-              >
-                {["Beginner", "Learner", "Strong", "Boss"].map((v, i) => (
-                  <option value={i} key={v}>
-                    {v}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <fieldset className="bot-picker"><legend>Choose your opponent</legend>
+              <div className="bot-grid">{botCharacters.map((bot, i) => <button type="button" className="bot-card" key={bot.name} aria-pressed={Number(difficulty) === i} onClick={() => level(String(i))}>
+                <span className="bot-avatar" style={{background:bot.color}} aria-hidden="true">{bot.icon}</span><span className="bot-copy"><strong>{bot.name}</strong><small>{bot.level}</small><span>{bot.description}</span></span>
+              </button>)}</div>
+            </fieldset>
             <label className="inline">
               <input
                 type="checkbox"
@@ -154,14 +172,10 @@ export function Play({ mode, invite = "" }: { mode: string; invite?: string }) {
               />
               Enable practice hints
             </label>
-            <label>
-              Your pieces
-              <select value={side} onChange={(e) => color(e.target.value)}>
-                <option value="random">Random</option>
-                <option value="w">White</option>
-                <option value="b">Black</option>
-              </select>
-            </label>
+            <fieldset className="bot-side"><legend>Play as</legend><div className="bot-side-toggle" role="group" aria-label="Choose your pieces">
+              <button type="button" aria-label="Play as Black" aria-pressed={side === "b"} onClick={() => color("b")}><span className="side-piece" aria-hidden="true"><img src="/pieces/cburnett/bp.svg" alt="" /></span> Black</button>
+              <button type="button" aria-label="Play as White" aria-pressed={side === "w"} onClick={() => color("w")}><span className="side-piece" aria-hidden="true"><img src="/pieces/cburnett/wp.svg" alt="" /></span> White</button>
+            </div></fieldset>
           </>
         )}
         {mode === "random" && (
@@ -169,14 +183,19 @@ export function Play({ mode, invite = "" }: { mode: string; invite?: string }) {
             <input
               type="checkbox"
               checked={rated}
-              disabled={waiting}
+              disabled={waiting || preset === "untimed"}
               onChange={(e) => rate(e.target.checked)}
             />{" "}
-            Rated match (account required)
+            Rated game (sign in required)
           </label>
         )}
-        <details>
-          <summary>Kitni bakchodi chahiye? · Commentary and skill</summary>
+        {mode === "random" && <fieldset className="quick-options" disabled={waiting}>
+          <legend>Commentary</legend>
+          <div className="quick-grid commentary-options">{[["clean", "Seedhi chess"], ["light", "Thodi bakchodi"], ["full", "Poori bakchodi · 18+"]].map(([value, label]) => <button type="button" key={value} aria-pressed={tone === value} onClick={() => setTone(value)}>{label}</button>)}</div>
+          {tone === "full" && <label className="inline age-confirm"><input type="checkbox" checked={adult} onChange={(e) => confirm(e.target.checked)} /> I’m 18+ and want explicit commentary</label>}
+        </fieldset>}
+        {mode !== "random" && <details>
+          <summary>Commentary and experience settings</summary>
           <div className="fields">
             <label>
               Commentary
@@ -202,7 +221,7 @@ export function Play({ mode, invite = "" }: { mode: string; invite?: string }) {
                 value={skill}
                 onChange={(e) => {
                   setSkill(e.target.value);
-                  level(
+                  if (mode !== "bot") level(
                     String(
                       ["new", "learning", "casual", "pro"].indexOf(
                         e.target.value,
@@ -217,33 +236,27 @@ export function Play({ mode, invite = "" }: { mode: string; invite?: string }) {
               </select>
             </label>
           </div>
-        </details>
+        </details>}
         {waiting ? (
           <>
-            <p role="status">Waiting for another player…</p>
+            <p role="status">Looking for an opponent… Your game will start automatically when a player is found.</p>
             <button
               onClick={async () => {
                 try {
-                  await api("queue", undefined, "DELETE");
+                  working(true);
+                  const result = await api("queue", undefined, "DELETE");
                   queue(false);
-                  const games = await api("games");
-                  const paired = games.find(
-                    (g: any) => g.mode === "random" && g.status === "active",
-                  );
-                  if (paired) router.push("/game/" + paired.id);
+                  if (result.id) router.push("/game/" + result.id);
                 } catch (e) {
                   err(message(e));
+                } finally {
+                  working(false);
                 }
               }}
+              disabled={busy}
             >
-              Cancel queue
+              Stop searching
             </button>
-            <Link
-              href="/play/bot"
-              onClick={() => void api("queue", undefined, "DELETE")}
-            >
-              Play the computer instead →
-            </Link>
           </>
         ) : (
           <button
@@ -255,7 +268,7 @@ export function Play({ mode, invite = "" }: { mode: string; invite?: string }) {
               ? "Create private room"
               : mode === "bot"
                 ? "Start game"
-                : "Join queue"}
+                : "Find an opponent"}
           </button>
         )}
         {mode === "friend" && (
@@ -281,6 +294,10 @@ export function Play({ mode, invite = "" }: { mode: string; invite?: string }) {
             {error}
           </p>
         )}
+      </div>
+      {mode === "random" && <aside className={`match-portraits${waiting ? " is-searching" : ""}`} aria-hidden="true">
+        <div>👩🏽</div><div>🧔🏻</div><div>👨🏾</div><div>👩🏻</div><div>👨🏽</div><div>👩🏿</div><div>🧑🏻</div><div>👨🏻</div><div>👩🏾</div>
+      </aside>}
       </div>
     </main>
   );

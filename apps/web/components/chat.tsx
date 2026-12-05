@@ -21,12 +21,14 @@ export function Chat({id,socket}:{id:string;socket:Socket|null}){
    event.preventDefault();if(!text.trim()||busy)return;setBusy(true);setError("");
    try{await api("games/"+id+"/messages",{body:text});setText("");await load()}catch(e){setError(message(e))}finally{setBusy(false)}
  }
- return <details className="panel chat-panel">
-   <summary>💬 Match chat</summary>
+ return <details className="chat-panel">
+   <summary>💬 Messages</summary>
+   <div className="chat-popover">
    <div className="chat-messages" aria-live="polite" aria-label="Match messages">
      {messages.length===0?<p className="muted">Yahin baat karo. Sirf dono players ko dikhega.</p>:messages.map(m=><div className={m.mine?"chat-message mine":"chat-message"} key={m.id}><strong>{m.mine?"You":m.name}</strong><p>{m.body}</p></div>)}
    </div>
    <form className="chat-form" onSubmit={send}><label className="sr-only" htmlFor="chat-input">Message</label><input id="chat-input" maxLength={280} value={text} onChange={e=>setText(e.target.value)} placeholder="Message likho…" autoComplete="off"/><button disabled={busy||!text.trim()} className="primary">Send</button></form>
    {error&&<p className="err" role="status">{error}</p>}
+   </div>
  </details>
 }

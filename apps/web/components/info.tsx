@@ -2,7 +2,7 @@ import Link from "next/link";
 export const articles: Record<string, [string, string, string]> = {
   about: [
     "About the club",
-    "BakchodChess pairs standard chess with Hinglish commentary. Play Stockfish, open a private table or join the online queue.",
+    "BakchodChess pairs standard chess with Hinglish commentary. Play the computer, invite a friend or find an opponent online.",
     "Start as a guest. Create a username to keep your identity and enter rated matchmaking.",
   ],
   faq: [

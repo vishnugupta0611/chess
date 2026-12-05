@@ -15,7 +15,7 @@ export function Result({
     [note, say] = useState(""),
     [url, share] = useState("");
   return (
-    <div className="panel">
+    <div className="panel result-panel">
       <h3>After the game</h3>
       {reviewPly !== null && (
         <button
@@ -29,11 +29,8 @@ export function Result({
                 r.actual +
                   " · " +
                   r.classification +
-                  ". Stockfish preferred " +
-                  r.best +
-                  " at depth " +
-                  r.depth +
-                  ".",
+                  ". Suggested move: " +
+                  r.best + ".",
               );
             } catch (e) {
               say(message(e));

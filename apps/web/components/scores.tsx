@@ -13,7 +13,7 @@ export function Coaching({ id, version }: { id: string; version: number }) {
           lock(true);
           try {
             const r = await api("games/" + id + "/hint", { version });
-            say("Stockfish suggests " + r.san + ".");
+            say("Suggested move: " + r.san + ".");
           } catch (e) {
             say(message(e));
           } finally {
