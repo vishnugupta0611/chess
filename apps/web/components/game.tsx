@@ -7,7 +7,7 @@ import Link from "next/link";
 import { Board } from "./board";
 import { Chat } from "./chat";
 import { playGameSound } from "./game-sounds";
-import { api, message } from "./client";
+import { api, message, sessionToken } from "./client";
 import { botCharacters } from "./bot-characters";
 type Move = {
   uci: string;
@@ -159,7 +159,7 @@ export function GameView({
         gain(p.preferences.volume ?? 0.5);
       })
       .catch(() => {});
-    const socket = io(location.origin, { transports: ["websocket"], withCredentials: true });
+    const socket = io(location.origin, { transports: ["websocket"], withCredentials: true, auth: { token: sessionToken() } });
     socketRef.current = socket;
     socket.on("connect", () => {
       connect(true);

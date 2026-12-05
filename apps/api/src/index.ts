@@ -20,6 +20,8 @@ const io = new Server(server, {
 });
 io.use(async (socket, next) => {
   try {
+    const value = socket.handshake.auth?.token;
+    if (typeof value === "string" && /^[a-f0-9]{64}$/.test(value)) socket.request.headers.cookie = `chess_session=${value}`;
     socket.data.player = (await actor(socket.request.headers.cookie)).id;
     next();
   } catch {
@@ -28,6 +30,11 @@ io.use(async (socket, next) => {
 });
 app.disable("x-powered-by");
 app.use(express.json({ limit: "8kb" }));
+app.use((req, _res, next) => {
+  const value = /^Bearer ([a-f0-9]{64})$/.exec(req.headers.authorization || "")?.[1];
+  if (value) req.headers.cookie = `chess_session=${value}`;
+  next();
+});
 const limits = new Map<string, { count: number; end: number }>();
 setInterval(() => {
   for (const [k, v] of limits) if (v.end <= Date.now()) limits.delete(k);

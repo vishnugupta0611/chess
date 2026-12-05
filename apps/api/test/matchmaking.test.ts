@@ -29,6 +29,12 @@ test("matchmaking restores searches, pairs once, and handles cancellation races"
     }
     const a = (await call("auth/guest", "", "POST", {})).cookie;
     const b = (await call("auth/guest", "", "POST", {})).cookie;
+    const bearerGuest = await call("auth/guest", "", "POST", {});
+    assert.match(bearerGuest.result.sessionToken, /^[a-f0-9]{64}$/);
+    const bearerHeaders = { origin: "http://localhost:3100", authorization: `Bearer ${bearerGuest.result.sessionToken}` };
+    assert.equal((await fetch(base + "/api/v1/auth/me", {headers: bearerHeaders})).status, 200);
+    assert.equal((await fetch(base + "/api/v1/auth/logout", {method: "POST", headers: bearerHeaders})).status, 200);
+    assert.equal((await fetch(base + "/api/v1/auth/me", {headers: bearerHeaders})).status, 401);
     assert.equal((await call("queue", a, "POST", {preset:"5+0"})).result.id, null);
     assert.equal((await call("queue", a)).result.waiting, true);
     const match = (await call("queue", b, "POST", {preset:"5+0"})).result.id;

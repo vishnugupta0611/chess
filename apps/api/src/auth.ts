@@ -72,7 +72,7 @@ export function authRoutes(app: Express) {
       return session(q, id, "");
     });
     cookie(res, value);
-    res.json({ id, name, handle: null, preferences: {} });
+    res.json({ id, name, handle: null, preferences: {}, sessionToken: value });
   });
   app.post([base + "register", base + "upgrade"], async (req, res) => {
     const { username, password } = credentials.parse(req.body),
@@ -104,7 +104,7 @@ export function authRoutes(app: Express) {
       return session(q, id, token(req.headers.cookie));
     });
     cookie(res, value);
-    res.json({ id, name: username, handle });
+    res.json({ id, name: username, handle, sessionToken: value });
   });
   app.post(base + "login", async (req, res) => {
     const { username, password } = credentials.parse(req.body);
@@ -113,11 +113,9 @@ export function authRoutes(app: Express) {
     ]);
     if (!p || !(await verify(p.password, password)))
       fail(401, "Invalid username or password.");
-    cookie(
-      res,
-      await transaction((q) => session(q, p.id, token(req.headers.cookie))),
-    );
-    res.json({ id: p.id });
+    const value = await transaction((q) => session(q, p.id, token(req.headers.cookie)));
+    cookie(res, value);
+    res.json({ id: p.id, sessionToken: value });
   });
   app.post(base + "logout", async (req, res) => {
     await query("DELETE FROM sessions WHERE token=$1", [
