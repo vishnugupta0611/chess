@@ -7,7 +7,7 @@ import Link from "next/link";
 import { Board } from "./board";
 import { Chat } from "./chat";
 import { playGameSound } from "./game-sounds";
-import { api, message, sessionToken } from "./client";
+import { api, message, sessionToken, newId } from "./client";
 import { botCharacters } from "./bot-characters";
 type Move = {
   uci: string;
@@ -110,6 +110,29 @@ export function GameView({
   const context = useRef<AudioContext | null>(null),
     previousPly = useRef<number | null>(null),
     previousStatus = useRef<string | null>(null);
+  const startSoundPlayed = useRef(false);
+  const unlockAudio = () => {
+    interacted.current = true;
+    if (!sound) return;
+    if (!context.current) context.current = new AudioContext();
+    void context.current.resume().then(() => {
+      if (!startSoundPlayed.current && g?.status === "active" && g.moves.length === 0) {
+        startSoundPlayed.current = true;
+        playGameSound(context.current!, "start", volume);
+      }
+    }).catch(() => {});
+  };
+  useEffect(() => {
+    if (!g || g.status !== "active" || g.moves.length !== 0 || !sound || startSoundPlayed.current || document.hidden) return;
+    if (!context.current) context.current = new AudioContext();
+    const ctx = context.current;
+    void ctx.resume().then(() => {
+      if (!startSoundPlayed.current && ctx.state === "running") {
+        startSoundPlayed.current = true;
+        playGameSound(ctx, "start", volume);
+      }
+    }).catch(() => {});
+  }, [g, sound, volume]);
   useEffect(() => {
     if (!g) return;
     const n = g.moves.length;
@@ -236,7 +259,7 @@ export function GameView({
       const command = {
         action,
         uci,
-        command: crypto.randomUUID(),
+        command: newId(),
         version: g.version,
       };
       if (socketRef.current?.connected) {
@@ -319,16 +342,8 @@ export function GameView({
       </div>
       <div className="game">
         <section
-          onPointerDown={() => {
-            interacted.current = true;
-            if (sound && !context.current) context.current = new AudioContext();
-            context.current?.resume();
-          }}
-          onKeyDown={() => {
-            interacted.current = true;
-            if (sound && !context.current) context.current = new AudioContext();
-            context.current?.resume();
-          }}
+          onPointerDown={unlockAudio}
+          onKeyDown={unlockAudio}
         >
           {strip(flipped ? "w" : "b")}
           <Board

@@ -1,5 +1,5 @@
 "use client";
-import {useCallback,useEffect,useState} from "react";
+import {useCallback,useEffect,useState,useRef} from "react";
 import type {Socket} from "socket.io-client";
 import {api,message} from "./client";
 
@@ -9,7 +9,10 @@ export function Chat({id,socket}:{id:string;socket:Socket|null}){
  const [text,setText]=useState("");
  const [error,setError]=useState("");
  const [busy,setBusy]=useState(false);
- const load=useCallback(async()=>{try{setMessages(await api<ChatMessage[]>("games/"+id+"/messages"));setError("")}catch(e){setError(message(e))}},[id]);
+ const [toast,setToast]=useState<ChatMessage|null>(null);
+ const seen=useRef<Set<string>|null>(null);
+ const load=useCallback(async()=>{try{const next=await api<ChatMessage[]>("games/"+id+"/messages"); if(seen.current){const incoming=next.filter(m=>!m.mine&&!seen.current!.has(m.id));if(incoming.length)setToast(incoming[incoming.length-1]);} seen.current=new Set(next.map(m=>m.id));setMessages(next);setError("")}catch(e){setError(message(e))}},[id]);
+ useEffect(()=>{if(!toast)return;const timer=setTimeout(()=>setToast(null),4500);return()=>clearTimeout(timer)},[toast]);
  useEffect(()=>{
    void load();
    const changed=(data:{id:string})=>{if(data.id===id)void load()};
@@ -21,7 +24,7 @@ export function Chat({id,socket}:{id:string;socket:Socket|null}){
    event.preventDefault();if(!text.trim()||busy)return;setBusy(true);setError("");
    try{await api("games/"+id+"/messages",{body:text});setText("");await load()}catch(e){setError(message(e))}finally{setBusy(false)}
  }
- return <details className="chat-panel">
+ return <>{toast&&<div className="chat-toast" role="status"><strong>{toast.name}</strong><span>{toast.body}</span></div>}<details className="chat-panel">
    <summary>💬 Messages</summary>
    <div className="chat-popover">
    <div className="chat-messages" aria-live="polite" aria-label="Match messages">
@@ -30,5 +33,5 @@ export function Chat({id,socket}:{id:string;socket:Socket|null}){
    <form className="chat-form" onSubmit={send}><label className="sr-only" htmlFor="chat-input">Message</label><input id="chat-input" maxLength={280} value={text} onChange={e=>setText(e.target.value)} placeholder="Message likho…" autoComplete="off"/><button disabled={busy||!text.trim()} className="primary">Send</button></form>
    {error&&<p className="err" role="status">{error}</p>}
    </div>
- </details>
+ </details></>
 }
