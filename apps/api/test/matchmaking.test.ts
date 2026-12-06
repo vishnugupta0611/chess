@@ -14,7 +14,7 @@ test("matchmaking restores searches, pairs once, and handles cancellation races"
   await new Promise<void>(resolve => socket.listen(0, "127.0.0.1", resolve));
   const port = (socket.address() as {port: number}).port;
   await new Promise<void>(resolve => socket.close(() => resolve()));
-  const server = spawn(process.execPath, ["--import", "tsx", "src/index.ts"], { cwd: process.cwd(), env: { ...process.env, CHESS_DATA: data, PORT: String(port), NODE_ENV: "test", DATABASE_URL: "" }, stdio: "ignore" });
+  const server = spawn(process.execPath, ["--import", "tsx", "src/index.ts"], { cwd: process.cwd(), env: { ...process.env, CHESS_DATA: data, PORT: String(port), NODE_ENV: "test", DATABASE_URL: process.env.TEST_DATABASE_URL || "" }, stdio: "ignore" });
   const base = `http://127.0.0.1:${port}`;
   try {
     let ready = false;
@@ -61,6 +61,29 @@ test("matchmaking restores searches, pairs once, and handles cancellation races"
     const [cancel, pair] = await Promise.all([call("queue", c, "DELETE"), call("queue", d, "POST", {preset:"3+2"})]);
     if (pair.result.id) assert.equal(cancel.result.id, pair.result.id);
     else { assert.equal(cancel.result.id, null); assert.equal((await call("queue", d)).result.waiting, true); }
+    const players = await Promise.all(Array.from({length: 10}, async () => (await call("auth/guest", "", "POST", {})).cookie));
+    await Promise.all(players.map(cookie => call("queue", cookie, "POST", {preset:"15+10"})));
+    const statuses = await Promise.all(players.map(cookie => call("queue", cookie)));
+    const ids = statuses.map(v => v.result.id);
+    assert.ok(ids.every(Boolean), "all concurrent players should be paired");
+    for (const id of new Set(ids)) assert.equal(ids.filter(value => value === id).length, 2);
+    const e = (await call("auth/guest", "", "POST", {})).cookie;
+    const f = (await call("auth/guest", "", "POST", {})).cookie;
+    const g = (await call("auth/guest", "", "POST", {})).cookie;
+    await Promise.all([call("queue", f, "POST", {preset:"1+0"}), call("queue", g, "POST", {preset:"10+0"})]);
+    await Promise.all([call("queue", e, "POST", {preset:"1+0"}), call("queue", e, "POST", {preset:"10+0"})]);
+    const games = (await call("games", e)).result;
+    assert.equal(games.filter((game: {mode:string;status:string}) => game.mode === "random" && game.status === "active").length, 1, "one player cannot be paired into two games");
+    const solo = (await call("auth/guest", "", "POST", {})).cookie;
+    await call("queue", solo, "POST", {preset:"untimed"});
+    await new Promise(resolve => setTimeout(resolve, 5200));
+    const fallback = (await call("queue", solo)).result;
+    assert.ok(fallback.id);
+    const bot = (await call("games/" + fallback.id, solo)).result;
+    assert.equal(bot.mode, "bot");
+    assert.equal(bot.rated, false);
+    assert.ok(bot.botName);
+    assert.equal((await call("queue", solo)).result.id, fallback.id);
   } finally {
     if (server.exitCode === null && server.signalCode === null) {
       const exited = new Promise<void>(resolve => server.once("exit", () => resolve()));

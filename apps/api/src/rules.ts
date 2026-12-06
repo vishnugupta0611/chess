@@ -19,6 +19,8 @@ export type Ply = {
 };
 export type State = {
   coaching?: boolean;
+  botName?: string;
+  matchedFromQueue?: boolean;
   mode: "bot" | "friend" | "random";
   preset: string;
   rated: boolean;

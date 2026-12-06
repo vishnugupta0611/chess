@@ -7,6 +7,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
     "play/bot",
     "play/friend",
     "play/random",
+    "puzzles",
     "learn",
     "learn/pieces",
     "learn/board",

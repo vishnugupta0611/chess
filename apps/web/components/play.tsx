@@ -6,7 +6,7 @@ import { api, guest, message } from "./client";
 import { botCharacters } from "./bot-characters";
 export function Play({ mode, invite = "" }: { mode: string; invite?: string }) {
   const router = useRouter(),
-    [preset, time] = useState("5+0"),
+    [preset, time] = useState(mode === "random" ? "10+0" : "5+0"),
     [difficulty, level] = useState("1"),
     [side, color] = useState(mode === "bot" ? "w" : "random"),
     [coaching, coach] = useState(false),
@@ -15,7 +15,7 @@ export function Play({ mode, invite = "" }: { mode: string; invite?: string }) {
     [waiting, queue] = useState(false),
     [busy, working] = useState(false),
     [error, err] = useState(""),
-    [tone, setTone] = useState(mode === "random" ? "full" : "clean"),
+    [tone, setTone] = useState(mode === "random" ? "light" : "clean"),
     [adult, confirm] = useState(false),
     [skill, setSkill] = useState("learning");
   useEffect(() => {
@@ -23,7 +23,7 @@ export function Play({ mode, invite = "" }: { mode: string; invite?: string }) {
     api("auth/me")
       .then((p) => {
         const v = p.preferences;
-        setTone(v.tone || (mode === "random" ? "full" : "clean"));
+        setTone(mode === "random" && v.tone === "full" ? "light" : v.tone || (mode === "random" ? "light" : "clean"));
         confirm(v.adult || false);
         setSkill(v.skill || "learning");
       })
@@ -125,9 +125,16 @@ export function Play({ mode, invite = "" }: { mode: string; invite?: string }) {
         </div>
       </main>
     );
+  if (mode === "random" && waiting) return <main className="search-screen">
+    <div className="search-card"><div className="match-portraits is-searching" aria-hidden="true"><div>👩🏽</div><div>🧔🏻</div><div>👨🏾</div><div>👩🏻</div><div>👨🏽</div><div>👩🏿</div><div>🧑🏻</div><div>👨🏻</div><div>👩🏾</div></div>
+      <h1>Finding your opponent</h1><p>{rated ? "Looking for a rated match…" : "Looking for a player. A computer opponent will join if no one is available."}</p>
+      {error && <p className="err" role="alert">{error}</p>}
+      <button disabled={busy} onClick={async()=>{working(true);try{const result=await api("queue",undefined,"DELETE");queue(false);if(result.id)router.push("/game/"+result.id)}catch(e){err(message(e))}finally{working(false)}}}>Cancel search</button>
+    </div>
+  </main>;
   return (
     <main className={`setup-page${mode === "bot" ? " bot-setup" : ""}`}>
-      {mode !== "bot" && <><Link className="ghost" href="/play">
+      {mode === "friend" && <><Link className="ghost" href="/play">
         ← Choose a game
       </Link>
       <p className="kicker">GAME SETUP</p></>}
@@ -191,8 +198,7 @@ export function Play({ mode, invite = "" }: { mode: string; invite?: string }) {
         )}
         {mode === "random" && <fieldset className="quick-options" disabled={waiting}>
           <legend>Commentary</legend>
-          <div className="quick-grid commentary-options">{[["clean", "Seedhi chess"], ["light", "Thodi bakchodi"], ["full", "Poori bakchodi · 18+"]].map(([value, label]) => <button type="button" key={value} aria-pressed={tone === value} onClick={() => setTone(value)}>{label}</button>)}</div>
-          {tone === "full" && <label className="inline age-confirm"><input type="checkbox" checked={adult} onChange={(e) => confirm(e.target.checked)} /> I’m 18+ and want explicit commentary</label>}
+          <div className="quick-grid commentary-options">{[["clean", "Seedhi chess"], ["light", "Thodi bakchodi"]].map(([value, label]) => <button type="button" key={value} aria-pressed={tone === value} onClick={() => setTone(value)}>{label}</button>)}</div>
         </fieldset>}
         {mode !== "random" && <details>
           <summary>Commentary and experience settings</summary>

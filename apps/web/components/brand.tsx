@@ -1,4 +1,7 @@
+"use client";
 import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { useEffect, useRef } from "react";
 export function Mark() {
   return (
     <svg viewBox="0 0 40 40" width="36" height="36" aria-hidden="true">
@@ -12,6 +15,9 @@ export function Mark() {
   );
 }
 export function Header() {
+  const pathname = usePathname();
+  const menu = useRef<HTMLDetailsElement>(null);
+  useEffect(() => { if (menu.current) menu.current.open = false; }, [pathname]);
   return (
     <header>
       <Link className="brand" href="/">
@@ -20,7 +26,7 @@ export function Header() {
       <nav className="desktop-nav" aria-label="Main navigation">
         <Link href="/play">Play</Link><Link href="/learn">Learn</Link><Link href="/puzzles">Puzzles</Link><Link href="/history">History</Link><Link href="/profile">Profile</Link>
       </nav>
-      <details className="site-menu">
+      <details className="site-menu" ref={menu}>
         <summary aria-label="Open navigation"><span aria-hidden="true">☰</span></summary>
       <nav aria-label="Mobile navigation">
         <Link href="/play">Play</Link>
@@ -28,6 +34,8 @@ export function Header() {
         <Link href="/puzzles">Puzzles</Link>
         <Link href="/history">History</Link>
         <Link href="/profile">Profile</Link>
+        <Link href="/leaderboard">Leaderboard</Link>
+        <Link href="/settings">Settings</Link>
       </nav>
       </details>
     </header>

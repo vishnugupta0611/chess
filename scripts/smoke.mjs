@@ -164,6 +164,11 @@ try {
     other.cookie,
   );
   assert.ok(rematch.id);
+  const firstRating = (await call("games/" + paired.id, undefined, account.cookie)).rating;
+  assert.deepEqual(firstRating, { rating: 1216, delta: 16 });
+  await call("games/" + rematch.id + "/command", { action: "resign", version: 0, command: randomUUID() }, account.cookie);
+  assert.notEqual((await call("auth/me", undefined, account.cookie)).rating, firstRating.rating);
+  assert.deepEqual((await call("games/" + paired.id, undefined, account.cookie)).rating, firstRating, "older result must retain its original rating");
   const analysis = await call(route + "/analysis", { ply: 3 }, account.cookie);
   assert.ok(analysis.best);
   assert.ok(analysis.depth > 0);

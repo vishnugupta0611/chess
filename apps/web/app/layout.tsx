@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Header } from "../components/brand";
+import { Pwa } from "../components/pwa";
 import "./globals.css";
 export const metadata: Metadata = {
   referrer: "same-origin",
@@ -21,6 +22,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en">
       <body>
+        <Pwa />
         <Header />
         {children}
         <footer>

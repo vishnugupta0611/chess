@@ -51,6 +51,7 @@ export async function migrate() {
       "ALTER TABLE games ADD COLUMN IF NOT EXISTS deadline_ms bigint GENERATED ALWAYS AS (CASE WHEN data->>'status'='active' AND data->>'preset'<>'untimed' THEN (data->>'since')::bigint + (data->'remaining'->>(CASE WHEN jsonb_array_length(data->'moves')%2=0 THEN 'w' ELSE 'b' END))::bigint END) STORED",
       "CREATE INDEX IF NOT EXISTS games_deadline ON games(deadline_ms) WHERE deadline_ms IS NOT NULL",
       "CREATE TABLE IF NOT EXISTS rating_events(game uuid REFERENCES games, player uuid REFERENCES players, delta int NOT NULL, PRIMARY KEY(game,player))",
+      "ALTER TABLE rating_events ADD COLUMN IF NOT EXISTS rating_after int",
       "CREATE INDEX IF NOT EXISTS games_white ON games (white,updated DESC)",
       "CREATE INDEX IF NOT EXISTS games_black ON games (black,updated DESC)",
       "CREATE TABLE IF NOT EXISTS rooms (code text PRIMARY KEY, game uuid REFERENCES games, expires timestamptz NOT NULL)",

@@ -4,6 +4,7 @@
 .logo { color:#b6f04c; font-size:2.4rem; line-height:1; }.accent { color:#b6f04c; }
 .hero { display:grid; grid-template-columns:1fr 1fr; align-items:center; min-height:480px; gap:3rem; }
 .content h1 { font-size:clamp(3.2rem,5.5vw,5.5rem); line-height:1.03; letter-spacing:-.06em; margin:0 0 2rem; }
+.heroDescription { color:#adb1bc; max-width:30rem; margin:-.75rem 0 1.5rem; line-height:1.5; }
 .actions { display:flex; flex-direction:column; align-items:stretch; gap:.75rem; max-width:340px; }
 .primaryButton,.secondaryButton { display:flex; align-items:center; gap:1rem; padding:1rem 1.25rem; border-radius:10px; font-weight:800; transition:transform .2s; }
 .primaryButton { background:#b6f04c; color:#141711; }.secondaryButton { background:#202228; border:1px solid #383b43; }.primaryButton:hover,.secondaryButton:hover { transform:translateY(-3px); }.primaryButton:hover { color:#141711; }.primaryButton span,.secondaryButton span { font-size:1.5rem; line-height:1; }

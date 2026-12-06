@@ -19,7 +19,8 @@ type Move = {
 type Game = {
   coaching?: boolean;
   difficulty: number;
-  rating?: { rating: number; delta: number } | null;
+  botName?: string;
+  rating?: { rating: number | null; delta: number } | null;
   rematchId?: string;
   id: string;
   side: "w" | "b";
@@ -92,6 +93,7 @@ export function GameView({
     [captions, show] = useState(true),
     [sound, audio] = useState(true),
     [voice, setVoice] = useState(false),
+    [commentaryTone, setCommentaryTone] = useState("clean"),
     [dismissedResult, dismissResult] = useState(false),
     [boardTheme, setBoardTheme] = useState("walnut"),
     [pieceSet, setPieceSet] = useState("reference"),
@@ -167,10 +169,27 @@ export function GameView({
   useEffect(() => { gameRef.current = g; }, [g]);
   const boardSettingsRef = useRef<HTMLDetailsElement>(null);
   const seen = useRef("");
+  const refreshState = useRef<{ id: string; pending: boolean; running: Promise<void> | null } | null>(null);
   const refresh = useCallback(async () => {
-    const data = await api<Game>("games/" + id);
-    set((old) => (old && old.version > data.version ? old : data));
-    sync(data.serverTime - Date.now());
+    if (!refreshState.current || refreshState.current.id !== id) refreshState.current = { id, pending: false, running: null };
+    const state = refreshState.current;
+    state.pending = true;
+    if (state.running) return state.running;
+    state.running = (async () => {
+      while (state.pending) {
+        state.pending = false;
+        const data = await api<Game>("games/" + id);
+        if (refreshState.current !== state) return;
+        set((old) => {
+          if (!old || old.id !== data.id) return data;
+          if (old.version > data.version) return old;
+          if (old.version === data.version && old.white === data.white && old.black === data.black && old.rematchId === data.rematchId && old.rating?.rating === data.rating?.rating && old.rating?.delta === data.rating?.delta) return old;
+          return data;
+        });
+        sync(data.serverTime - Date.now());
+      }
+    })();
+    try { await state.running; } finally { state.running = null; }
   }, [id]);
   useEffect(() => {
     code(sessionStorage.getItem("invite:" + id) || "");
@@ -183,6 +202,7 @@ export function GameView({
         show(p.preferences.captions !== false);
         audio(p.preferences.sound !== false);
         setVoice(!!p.preferences.voice);
+        setCommentaryTone(p.preferences.tone === "full" && p.preferences.adult ? "full" : p.preferences.tone === "light" ? "light" : "clean");
         gain(p.preferences.volume ?? 0.5);
       })
       .catch(() => {});
@@ -199,7 +219,7 @@ export function GameView({
         refresh().catch((e) => err(message(e)));
         return;
       }
-      set(old => old && old.version <= e.version! ? { ...old, ...e.state } : old);
+      set(old => old && old.version < e.version! ? { ...old, ...e.state } : old);
       if (typeof e.serverTime === "number") sync(e.serverTime - Date.now());
     });
     refresh().catch((e) => err(message(e)));
@@ -314,7 +334,7 @@ export function GameView({
   const strip = (side: "w" | "b") => (
     <div className="strip">
       <span>
-        {g.mode === "bot" && g.side !== side ? <><span className="game-bot-avatar" aria-hidden="true">{botCharacters[g.difficulty]?.icon || "♞"}</span> {botCharacters[g.difficulty]?.name || "Computer"}</> : side === "w" ? g.white : g.black} {g.side === side ? "· You" : ""}
+        {g.mode === "bot" && g.side !== side ? <><span className="game-bot-avatar" aria-hidden="true">{botCharacters[g.difficulty]?.icon || "♞"}</span> {g.botName || botCharacters[g.difficulty]?.name || "Computer"} · Bot</> : side === "w" ? g.white : g.black} {g.side === side ? "· You" : ""}
       </span>
       {g.preset !== "untimed" && (
         <Clock
@@ -340,7 +360,7 @@ export function GameView({
   return (
     <main className="game-page">
       {g.status === "finished" && !dismissedResult && <div className="result-overlay" role="dialog" aria-modal="true" aria-labelledby="result-heading">
-        <div className="result-dialog"><h2 id="result-heading">{g.result === "1/2-1/2" ? "Game drawn" : (g.side === "w") === (g.result === "1-0") ? "You won!" : "Game over"}</h2><p>{g.reason} · {g.result}</p>{g.rating && <p>Rating: {g.rating.rating} ({g.rating.delta >= 0 ? "+" : ""}{g.rating.delta})</p>}<button className="primary" onClick={() => dismissResult(true)}>Continue</button></div>
+        <div className="result-dialog"><h2 id="result-heading">{g.result === "1/2-1/2" ? "Game drawn" : (g.side === "w") === (g.result === "1-0") ? "You won!" : "Game over"}</h2>{g.result !== "1/2-1/2" && (g.side === "w") !== (g.result === "1-0") && <p>{commentaryTone === "full" ? "Kyun re lawde, haar gaya? Agli game mein hisaab barabar kar!" : commentaryTone === "light" ? "Arre yaar, haar gaye? Agli game mein hisaab barabar kar!" : "Good game. Ready for another round?"}</p>}<p>{g.reason} · {g.result}</p>{g.rating && <p>{g.rating.rating === null ? "Rating change" : `Rating: ${g.rating.rating}`} ({g.rating.delta >= 0 ? "+" : ""}{g.rating.delta})</p>}<button className="primary" onClick={() => dismissResult(true)}>Continue</button></div>
       </div>}
       <div className="game-topbar">
         <Link href="/play" className="game-back">← Play</Link>

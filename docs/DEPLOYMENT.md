@@ -9,9 +9,9 @@ Use a single API process. It schedules clocks, engine work and queue cleanup. Th
 5. Check a private match with two browsers through the HTTPS origin, including live WebSocket connection, refresh, resignation and PGN. Check email verification with a test address. Monitor errors and resource usage under the expected load before enabling public traffic.
 6. For rollback, switch the service working directory to the preceding release after checking schema compatibility. Stop accepting new games during recovery. Restore a backup to an isolated database and inspect it before making any data restoration decision.
 
-Local development uses disk-backed PGlite when no database URL is supplied. Production startup requires PostgreSQL. Clocks continue across process restarts. In-progress games recover their full move log. The random queue resets at startup.
+Local development uses disk-backed PGlite when no database URL is supplied. Production startup requires PostgreSQL. Clocks continue across process restarts. In-progress games recover their full move log. Search entries persist through restart but expire after 60 seconds without a client heartbeat.
 
 ## Engine and asset licenses
 
-The npm lockfile pins the Stockfish.js distribution. The default worker launches its unmodified single-threaded lite engine in a separate Node process. The package includes its GPLv3 license and authors. Preserve its license and corresponding source when redistributing the engine, including WASM assets. An independently installed native Stockfish executable can be selected with `ENGINE_PATH`. The browser receives moves and captions. The knight mark and chess piece vectors are project artwork. The supplied voice catalogue has scripts with pending recordings.
+The npm lockfile pins the Stockfish.js distribution. The engine runs in a separate process reused across requests, with a bounded idle lifetime and serialized jobs. The package includes its GPLv3 license and authors. Preserve its license and corresponding source when redistributing the engine, including WASM assets. An independently installed native Stockfish executable can be selected with `ENGINE_PATH`. The browser receives moves and captions. The knight mark and chess piece vectors are project artwork. The supplied voice catalogue has scripts with pending recordings.
 

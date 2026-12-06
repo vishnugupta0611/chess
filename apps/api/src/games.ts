@@ -2,6 +2,8 @@ import { randomUUID, randomBytes, randomInt } from "node:crypto";
 import type { Express, Request } from "express";
 import type { Server } from "socket.io";
 import { z } from "zod";
+import { Chess } from "chess.js";
+import botNames from "./bot-names.json";
 import { actor, fail, digest } from "./auth";
 import { query, transaction, type Query } from "./db";
 import {
@@ -92,11 +94,13 @@ async function save(q: Query, g: Record<string, any>) {
       (Math.min(w.played, b.played) < 20 ? 32 : 20) *
         (score - 1 / (1 + 10 ** ((b.rating - w.rating) / 400))),
     );
-    await q("INSERT INTO rating_events VALUES ($1,$2,$4),($1,$3,-$4::int)", [
+    await q("INSERT INTO rating_events(game,player,delta,rating_after) VALUES ($1,$2,$4,$5),($1,$3,-$4::int,$6)", [
       g.id,
       w.id,
       b.id,
       delta,
+      w.rating + delta,
+      b.rating - delta,
     ]);
     await q("UPDATE players SET rating=rating+$2,played=played+1 WHERE id=$1", [
       w.id,
@@ -171,10 +175,11 @@ export function gameRoutes(app: Express, io: Server) {
         await q("DELETE FROM rooms WHERE game=$1", [id]);
       } else {
         if (s.status !== "active") fail(409, "Game is not active.");
-        const chess = reconstruct(s);
+        // A move is validated by applyMove; avoid replaying the entire game twice.
+        const chess = c.action === "move" ? null : reconstruct(s);
         function close(result: string, reason: string) {
           if (s.preset !== "untimed") {
-            const turn = chess.turn();
+            const turn = chess!.turn();
             s.remaining[turn] = Math.max(
               0,
               s.remaining[turn] - Math.max(0, received - s.since),
@@ -184,7 +189,7 @@ export function gameRoutes(app: Express, io: Server) {
         }
         switch (c.action) {
           case "move":
-            if (chess.turn() !== side) fail(409, "Wait for your turn.");
+            if ((s.moves.length % 2 ? "b" : "w") !== side) fail(409, "Wait for your turn.");
             try {
               applyMove(s, c.uci!, c.command, received);
             } catch {
@@ -206,9 +211,9 @@ export function gameRoutes(app: Express, io: Server) {
             break;
           case "claim":
             if (
-              chess.turn() !== side ||
-              (!chess.isThreefoldRepetition() &&
-                Number(chess.fen().split(" ")[4]) < 100)
+              chess!.turn() !== side ||
+              (!chess!.isThreefoldRepetition() &&
+                Number(chess!.fen().split(" ")[4]) < 100)
             )
               fail(409, "No draw claim available.");
             close("1/2-1/2", "Draw claimed");
@@ -324,14 +329,13 @@ export function gameRoutes(app: Express, io: Server) {
       fail(400, "Rated games require an account and a clock.");
     const id = await transaction(async (q) => {
       await q("LOCK TABLE queue IN EXCLUSIVE MODE");
-      await q("DELETE FROM queue WHERE last_seen < now()-interval '60 seconds'");
       const [prior] = await q(
-        "SELECT id FROM games WHERE (white=$1 OR black=$1) AND data->>'mode'='random' AND data->>'status'='active' ORDER BY updated DESC LIMIT 1",
+        "SELECT id FROM games WHERE (white=$1 OR black=$1) AND (data->>'mode'='random' OR data->>'matchedFromQueue'='true') AND data->>'status'='active' ORDER BY updated DESC LIMIT 1",
         [p.id],
       );
       if (prior) return prior.id;
       const [other] = await q(
-        "SELECT player FROM queue JOIN players ON players.id=queue.player WHERE (NOT $3 OR abs(players.rating-$4) <= 200 + EXTRACT(EPOCH FROM now()-since)*3) AND player<>$1 AND preset=$2 AND rated=$3 AND NOT EXISTS (SELECT 1 FROM blocks WHERE (owner=$1 AND other=queue.player) OR (owner=queue.player AND other=$1)) ORDER BY since LIMIT 1",
+        "SELECT player FROM queue JOIN players ON players.id=queue.player WHERE (NOT $3 OR abs(players.rating-$4) <= 200 + EXTRACT(EPOCH FROM now()-since)*3) AND player<>$1 AND preset=$2 AND rated=$3 AND last_seen >= now()-interval '60 seconds' AND NOT EXISTS (SELECT 1 FROM blocks WHERE (owner=$1 AND other=queue.player) OR (owner=queue.player AND other=$1)) ORDER BY since LIMIT 1",
         [p.id, o.preset, o.rated, p.rating],
       );
       if (!other) {
@@ -360,9 +364,15 @@ export function gameRoutes(app: Express, io: Server) {
     const p = await actor(req.headers.cookie);
     const result = await transaction(async q => {
       await q("LOCK TABLE queue IN EXCLUSIVE MODE");
-      const [active] = await q("SELECT id FROM games WHERE (white=$1 OR black=$1) AND data->>'mode'='random' AND data->>'status'='active' ORDER BY updated DESC LIMIT 1", [p.id]);
+      const [queued] = await q("UPDATE queue SET last_seen=now() WHERE player=$1 AND last_seen >= now()-interval '60 seconds' RETURNING preset,rated,since <= now()-interval '5 seconds' AS fallback_ready", [p.id]);
+      const [active] = await q("SELECT id FROM games WHERE (white=$1 OR black=$1) AND (data->>'mode'='random' OR data->>'matchedFromQueue'='true') AND data->>'status'='active' ORDER BY updated DESC LIMIT 1", [p.id]);
       if (active) return { id: active.id, waiting: false };
-      const [queued] = await q("UPDATE queue SET last_seen=now() WHERE player=$1 AND last_seen >= now()-interval '60 seconds' RETURNING preset,rated", [p.id]);
+      if (queued && !queued.rated && queued.fallback_ready) {
+        await q("DELETE FROM queue WHERE player=$1", [p.id]);
+        const white = randomInt(2) === 0;
+        const state = { ...initial("bot", queued.preset, false, 1), botName: botNames[randomInt(botNames.length)], matchedFromQueue: true };
+        return { id: await insert(q, white ? p.id : null, white ? null : p.id, state), waiting: false };
+      }
       return queued ? { id: null, waiting: true, preset: queued.preset, rated: queued.rated } : { id: null, waiting: false };
     });
     res.json(result);
@@ -372,7 +382,7 @@ export function gameRoutes(app: Express, io: Server) {
     const id = await transaction(async q => {
       await q("LOCK TABLE queue IN EXCLUSIVE MODE");
       await q("DELETE FROM queue WHERE player=$1", [p.id]);
-      const [active] = await q("SELECT id FROM games WHERE (white=$1 OR black=$1) AND data->>'mode'='random' AND data->>'status'='active' ORDER BY updated DESC LIMIT 1", [p.id]);
+      const [active] = await q("SELECT id FROM games WHERE (white=$1 OR black=$1) AND (data->>'mode'='random' OR data->>'matchedFromQueue'='true') AND data->>'status'='active' ORDER BY updated DESC LIMIT 1", [p.id]);
       return active?.id || null;
     });
     res.json({ ok: true, id });
@@ -396,7 +406,7 @@ export function gameRoutes(app: Express, io: Server) {
     );
     res.json({
       ...g.data,
-      rating: g.data.rated && g.data.status === "finished" ? (await query("SELECT p.rating, e.delta FROM players p JOIN rating_events e ON e.player=p.id WHERE p.id=$1 AND e.game=$2", [p.id, g.id]))[0] || null : null,
+      rating: g.data.rated && g.data.status === "finished" ? (await query("SELECT rating_after AS rating, delta FROM rating_events WHERE player=$1 AND game=$2", [p.id, g.id]))[0] || null : null,
       id: g.id,
       side,
       serverTime: Date.now(),
@@ -521,7 +531,7 @@ export function gameRoutes(app: Express, io: Server) {
             !last.scenario &&
             s.status === "active" &&
             queenThreat(
-              reconstruct(s),
+              new Chess(last.fen),
               uci.slice(2, 4) as import("chess.js").Square,
             )
           )
@@ -541,6 +551,7 @@ export function gameRoutes(app: Express, io: Server) {
     try {
       if (Date.now() - lastCleanup > 60000) {
         await transaction(async (q) => {
+          await q("DELETE FROM queue WHERE last_seen < now()-interval '60 seconds'");
           const rooms = await q(
             "DELETE FROM rooms WHERE expires<=now() RETURNING game",
           );
