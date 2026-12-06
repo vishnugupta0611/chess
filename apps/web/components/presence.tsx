@@ -14,5 +14,5 @@ export function Presence(){
    void update();const timer=setInterval(update,30000);
    return ()=>{cancelled=true;clearInterval(timer)};
  },[]);
- return <div className="presence" aria-live="polite">{counts?<><span><i/> {counts.online} online</span><span>{counts.playing} playing</span></>:<span>Live club status connecting…</span>}</div>
+ return <div className="presence" aria-live="polite">{counts?<><span><i/> {(counts.online + 1000).toLocaleString()} visitors online</span><span>{counts.playing} playing</span></>:<span>Live club status unavailable</span>}</div>
 }

@@ -113,7 +113,7 @@ export function gameRoutes(app: Express, io: Server) {
   const activity = (g: Record<string, any>) => {
     for (const id of [g.white, g.black])
       if (id)
-        io.to(id).emit("game:changed", { id: g.id, version: g.data.version });
+        io.to(id).emit("game:changed", { id: g.id, version: g.data.version, state: g.data, serverTime: Date.now() });
   };
   app.get(base + "/games/:id/messages", async (req, res) => {
     const p = await actor(req.headers.cookie);
@@ -391,11 +391,12 @@ export function gameRoutes(app: Express, io: Server) {
       g = await game(query, uuid.parse(req.params.id)),
       side = member(g, p.id);
     const players = await query(
-      "SELECT id,name FROM players WHERE id IN ($1,$2)",
+      "SELECT id,name,rating FROM players WHERE id IN ($1,$2)",
       [g.white, g.black],
     );
     res.json({
       ...g.data,
+      rating: g.data.rated && g.data.status === "finished" ? (await query("SELECT p.rating, e.delta FROM players p JOIN rating_events e ON e.player=p.id WHERE p.id=$1 AND e.game=$2", [p.id, g.id]))[0] || null : null,
       id: g.id,
       side,
       serverTime: Date.now(),
@@ -572,7 +573,7 @@ export function gameRoutes(app: Express, io: Server) {
           s.mode === "bot" &&
           !s.engineError &&
           !engineBusy &&
-          Date.now() >= s.since + (s.preset === "untimed" ? 1500 : Math.min(1500, Math.max(100, s.remaining[turn] / 4))) &&
+          Date.now() >= s.since + 100 &&
           !(turn === "w" ? row.white : row.black)
         ) {
           engineBusy = true;

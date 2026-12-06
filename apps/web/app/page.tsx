@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { Presence } from "../components/presence";
 import styles from "./page.module.css";
 
 export default function Home() {
@@ -12,6 +13,7 @@ export default function Home() {
           <Link className={styles.secondaryButton} href="/play/friend"><span>♜</span> Play with a Friend</Link>
           <Link className={styles.secondaryButton} href="/play/bot"><span>♞</span> Play Computer</Link>
         </div>
+        <Presence />
       </div>
       <div className={styles.art} aria-hidden="true">
         <div className={`${styles.tile} ${styles.tile1}`}><span>♚</span></div>

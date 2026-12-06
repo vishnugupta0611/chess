@@ -5,6 +5,8 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createServer } from "node:net";
+import { createRequire } from "node:module";
+import { randomUUID } from "node:crypto";
 
 test("matchmaking restores searches, pairs once, and handles cancellation races", async () => {
   const data = await mkdtemp(path.join(tmpdir(), "chess-match-test-"));
@@ -41,6 +43,18 @@ test("matchmaking restores searches, pairs once, and handles cancellation races"
     assert.ok(match);
     assert.equal((await call("queue", a)).result.id, match);
     assert.equal((await call("queue", a, "POST", {preset:"5+0"})).result.id, match);
+    const { io } = createRequire(path.resolve("../web/package.json"))("socket.io-client");
+    const connection = io(base, { transports: ["websocket"], extraHeaders: { origin: "http://localhost:3100", cookie: b }, reconnection: false });
+    try {
+      await new Promise<void>((resolve, reject) => { connection.once("connect", resolve); connection.once("connect_error", reject); });
+      const event = new Promise<any>((resolve, reject) => { const timer = setTimeout(() => reject(new Error("Move notification timed out")), 5000); connection.once("game:changed", (v: unknown) => { clearTimeout(timer); resolve(v); }); });
+      const player = (await call("games/" + match, a)).result;
+      await call("games/" + match + "/command", player.side === "w" ? a : b, "POST", { action: "move", uci: "e2e4", version: 0, command: randomUUID() });
+      const update = await event;
+      assert.equal(update.id, match);
+      assert.equal(update.state.moves[0].uci, "e2e4");
+      assert.equal(update.state.version, update.version);
+    } finally { connection.disconnect(); }
     const c = (await call("auth/guest", "", "POST", {})).cookie;
     const d = (await call("auth/guest", "", "POST", {})).cookie;
     await call("queue", c, "POST", {preset:"3+2"});

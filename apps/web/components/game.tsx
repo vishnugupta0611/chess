@@ -19,6 +19,7 @@ type Move = {
 type Game = {
   coaching?: boolean;
   difficulty: number;
+  rating?: { rating: number; delta: number } | null;
   rematchId?: string;
   id: string;
   side: "w" | "b";
@@ -91,6 +92,7 @@ export function GameView({
     [captions, show] = useState(true),
     [sound, audio] = useState(true),
     [voice, setVoice] = useState(false),
+    [dismissedResult, dismissResult] = useState(false),
     [boardTheme, setBoardTheme] = useState("walnut"),
     [pieceSet, setPieceSet] = useState("reference"),
     [volume, gain] = useState(0.5);
@@ -161,6 +163,8 @@ export function GameView({
     [],
   );
   const socketRef = useRef<ReturnType<typeof io> | null>(null);
+  const gameRef = useRef<Game | null>(null);
+  useEffect(() => { gameRef.current = g; }, [g]);
   const boardSettingsRef = useRef<HTMLDetailsElement>(null);
   const seen = useRef("");
   const refresh = useCallback(async () => {
@@ -189,15 +193,24 @@ export function GameView({
       refresh().catch((e) => err(message(e)));
     });
     socket.on("disconnect", () => connect(false));
-    socket.on("game:changed", (e: { id: string }) => {
-      if (e.id === id) refresh().catch((e) => err(message(e)));
+    socket.on("game:changed", (e: { id: string; version?: number; state?: Partial<Game>; serverTime?: number }) => {
+      if (e.id !== id) return;
+      if (!gameRef.current || !e.state || typeof e.version !== "number" || e.state.status === "finished") {
+        refresh().catch((e) => err(message(e)));
+        return;
+      }
+      set(old => old && old.version <= e.version! ? { ...old, ...e.state } : old);
+      if (typeof e.serverTime === "number") sync(e.serverTime - Date.now());
     });
     refresh().catch((e) => err(message(e)));
     const t = setInterval(() => {
-      if (!socket.connected) refresh().catch((e) => err(message(e)));
-    }, 2200);
+      if (!document.hidden) refresh().catch((e) => err(message(e)));
+    }, 5000);
+    const onVisible = () => { if (!document.hidden) refresh().catch((e) => err(message(e))); };
+    document.addEventListener("visibilitychange", onVisible);
     return () => {
       clearInterval(t);
+      document.removeEventListener("visibilitychange", onVisible);
       socket.disconnect();
     };
   }, [id, refresh]);
@@ -326,6 +339,9 @@ export function GameView({
             : g.mode === "bot" ? "Bot soch raha hai…" : "Opponent’s move";
   return (
     <main className="game-page">
+      {g.status === "finished" && !dismissedResult && <div className="result-overlay" role="dialog" aria-modal="true" aria-labelledby="result-heading">
+        <div className="result-dialog"><h2 id="result-heading">{g.result === "1/2-1/2" ? "Game drawn" : (g.side === "w") === (g.result === "1-0") ? "You won!" : "Game over"}</h2><p>{g.reason} · {g.result}</p>{g.rating && <p>Rating: {g.rating.rating} ({g.rating.delta >= 0 ? "+" : ""}{g.rating.delta})</p>}<button className="primary" onClick={() => dismissResult(true)}>Continue</button></div>
+      </div>}
       <div className="game-topbar">
         <Link href="/play" className="game-back">← Play</Link>
         <span className="game-turn" aria-live="polite">{history ? "Review" : status}</span>
@@ -340,6 +356,7 @@ export function GameView({
           }}>{voice ? "🔊 Voice on" : "🔇 Voice off"}</button>
         </div>
       </div>
+      {!history && g.status === "active" && g.moves.length > 0 && <div className="last-move-notice" role="status" aria-live="polite"><span>{g.moves.at(-1)?.side === g.side ? "Your last move" : "Opponent moved"}</span><strong>{g.moves.at(-1)?.san}</strong><span className={turn === g.side ? "your-turn" : ""}>{turn === g.side ? "Your turn" : "Opponent’s turn"}</span></div>}
       <div className="game">
         <section
           onPointerDown={unlockAudio}

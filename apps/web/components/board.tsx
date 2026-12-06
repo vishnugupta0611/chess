@@ -1,6 +1,6 @@
 import { Chess, type Square } from "chess.js";
 import { Piece } from "./piece";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 const names: Record<string, string> = {
   p: "pawn",
   n: "knight",
@@ -28,7 +28,7 @@ export function Board({
   theme?: string;
   pieces?: string;
 }) {
-  const chess = new Chess(fen),
+  const chess = useMemo(() => new Chess(fen), [fen]),
     [selected, select] = useState<Square | null>(null),
     [promotion, promote] = useState(""),
     [focus, setFocus] = useState(0);
@@ -39,9 +39,7 @@ export function Board({
       row.map((_, f) => ("abcdefgh"[f] + (8 - r)) as Square),
     );
   if (flipped) squares = squares.reverse();
-  const moves = selected
-    ? chess.moves({ square: selected, verbose: true })
-    : [];
+  const moves = useMemo(() => selected ? chess.moves({ square: selected, verbose: true }) : [], [chess, selected]);
   function play(from: Square, to: Square) {
     const match = chess
       .moves({ square: from, verbose: true })

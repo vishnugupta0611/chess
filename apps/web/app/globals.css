@@ -732,3 +732,7 @@ body:has(.game-page) > footer { display:none }
 .bot-side-toggle button[aria-pressed=true]{background:#344329;color:#efffcf;box-shadow:inset 0 0 0 1px var(--lime)}
 .bot-side-toggle button .side-piece{display:grid;place-items:center;width:34px;height:34px;margin:0;border-radius:7px;background:#d7c3a2}
 .bot-side-toggle .side-piece img{display:block;width:30px;height:30px}
+.last-move-notice{display:flex;align-items:center;gap:.6rem;width:min(100%,1088px);margin:0 auto .6rem;padding:.5rem .8rem;border:1px solid #363c37;border-radius:9px;background:#1b201b;color:var(--muted);font-size:.85rem}.last-move-notice strong{color:var(--text);font-size:1rem}.last-move-notice span:last-child{margin-left:auto}.last-move-notice .your-turn{color:var(--lime);font-weight:700}
+@media(max-width:900px){.last-move-notice{width:min(100%,680px);margin-bottom:.4rem}}
+.result-overlay{position:fixed;inset:0;z-index:100;display:grid;place-items:center;padding:1rem;background:#000b}.result-dialog{width:min(100%,380px);padding:2rem;border:1px solid #59674d;border-radius:16px;background:#1c2021;text-align:center;box-shadow:0 20px 60px #0009}.result-dialog h2{font-size:2rem;margin-bottom:.75rem}.result-dialog p{color:var(--muted)}.result-dialog button{width:100%;margin-top:.5rem}
+@media(max-width:740px){.game-page{padding-left:max(2px,env(safe-area-inset-left));padding-right:max(2px,env(safe-area-inset-right))}.game-topbar,.game-sidebar{padding-left:4px;padding-right:4px}}
